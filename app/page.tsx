@@ -212,7 +212,10 @@ export default function Home() {
   activeChatIdRef.current = activeChatId;
 
   useEffect(() => {
-    const socket = new WebSocket(`ws://${window.location.hostname}:3001`);
+    const socketUrl =
+      process.env.NEXT_PUBLIC_WS_URL || `ws://${window.location.hostname}:3001`;
+
+    const socket = new WebSocket(socketUrl);
 
     socketRef.current = socket;
 
