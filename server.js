@@ -1,6 +1,6 @@
 const { WebSocketServer, WebSocket } = require("ws");
 
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 
 // Start the WebSocket server
 const wss = new WebSocketServer({
