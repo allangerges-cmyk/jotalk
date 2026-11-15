@@ -1,69 +1,816 @@
-import Image from "next/image";
+"use client";
+
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+
+type Message = {
+  id: string;
+  text: string;
+  time: string;
+  sentByMe: boolean;
+};
+
+type Chat = {
+  id: number;
+  name: string;
+  initials: string;
+  color: string;
+  status: string;
+  lastMessage: string;
+  time: string;
+  unread: number;
+  messages: Message[];
+};
+
+type ServerMessage = {
+  type: "message";
+  chatId: number;
+  id: string;
+  text: string;
+  time: string;
+};
+
+type ContextMenu =
+  | {
+      type: "message";
+      chatId: number;
+      messageId: string;
+      x: number;
+      y: number;
+    }
+  | {
+      type: "chat";
+      chatId: number;
+      x: number;
+      y: number;
+    }
+  | null;
+
+const initialChats: Chat[] = [
+  {
+    id: 1,
+    name: "Johanna Ibe",
+    initials: "JI",
+    color: "bg-purple-100 text-purple-700",
+    status: "Online",
+    lastMessage: "See you tomorrow!",
+    time: "09:42",
+    unread: 2,
+    messages: [
+      { id: "1-1", text: "Hey! How are you?", time: "09:30", sentByMe: false },
+      {
+        id: "1-2",
+        text: "I'm good, how about you?",
+        time: "09:32",
+        sentByMe: true,
+      },
+      {
+        id: "1-3",
+        text: "Doing great! Are we still meeting tomorrow?",
+        time: "09:38",
+        sentByMe: false,
+      },
+      {
+        id: "1-4",
+        text: "Of course! See you tomorrow!",
+        time: "09:42",
+        sentByMe: false,
+      },
+    ],
+  },
+  {
+    id: 2,
+    name: "Natalie Morcos",
+    initials: "NM",
+    color: "bg-blue-100 text-blue-700",
+    status: "Last seen recently",
+    lastMessage: "Thanks for your help.",
+    time: "Yesterday",
+    unread: 0,
+    messages: [
+      {
+        id: "2-1",
+        text: "Could you help me with the project?",
+        time: "14:20",
+        sentByMe: false,
+      },
+      {
+        id: "2-2",
+        text: "Sure, send me the details.",
+        time: "14:25",
+        sentByMe: true,
+      },
+      {
+        id: "2-3",
+        text: "Thanks for your help.",
+        time: "14:40",
+        sentByMe: false,
+      },
+    ],
+  },
+  {
+    id: 3,
+    name: "David Balaguer",
+    initials: "DB",
+    color: "bg-pink-100 text-pink-700",
+    status: "Online",
+    lastMessage: "That sounds amazing!",
+    time: "Yesterday",
+    unread: 0,
+    messages: [
+      {
+        id: "3-1",
+        text: "I have some exciting news!",
+        time: "18:10",
+        sentByMe: false,
+      },
+      { id: "3-2", text: "Tell me!", time: "18:12", sentByMe: true },
+      {
+        id: "3-3",
+        text: "That sounds amazing!",
+        time: "18:15",
+        sentByMe: false,
+      },
+    ],
+  },
+  {
+    id: 4,
+    name: "Noreen Stiebitz",
+    initials: "NS",
+    color: "bg-green-100 text-green-700",
+    status: "Online",
+    lastMessage: "Thanks",
+    time: "Yesterday",
+    unread: 0,
+    messages: [
+      {
+        id: "3-1",
+        text: "Hi",
+        time: "18:10",
+        sentByMe: false,
+      },
+      { id: "3-2", text: "you look pretty", time: "18:12", sentByMe: true },
+      {
+        id: "3-3",
+        text: "Thanks",
+        time: "18:15",
+        sentByMe: false,
+      },
+    ],
+  },
+  {
+    id: 5,
+    name: "Allan Morcos",
+    initials: "AM",
+    color: "bg-amber-100 text-amber-700",
+    status: "Last seen recently",
+    lastMessage: "Let's catch up soon.",
+    time: "Monday",
+    unread: 0,
+    messages: [
+      { id: "4-1", text: "It's been a while!", time: "11:05", sentByMe: false },
+      {
+        id: "4-2",
+        text: "Definitely. Let's catch up soon.",
+        time: "11:12",
+        sentByMe: true,
+      },
+    ],
+  },
+];
+
+function createId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function Home() {
+  const [chats, setChats] = useState(initialChats);
+  const [activeChatId, setActiveChatId] = useState<number | null>(1);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [draft, setDraft] = useState("");
+  const [contextMenu, setContextMenu] = useState<ContextMenu>(null);
+
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const activeChatIdRef = useRef<number | null>(activeChatId);
+
+  const activeChat = chats.find((chat) => chat.id === activeChatId);
+  activeChatIdRef.current = activeChatId;
+
+  useEffect(() => {
+    const socket = new WebSocket(`ws://${window.location.hostname}:3001`);
+
+    socketRef.current = socket;
+
+    socket.onopen = () => {
+      console.log("Connected to the Jotalk backend!");
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const incoming = JSON.parse(event.data) as ServerMessage;
+
+        if (
+          incoming.type !== "message" ||
+          typeof incoming.chatId !== "number" ||
+          typeof incoming.text !== "string" ||
+          typeof incoming.id !== "string" ||
+          typeof incoming.time !== "string"
+        ) {
+          return;
+        }
+
+        const receivedMessage: Message = {
+          id: incoming.id,
+          text: incoming.text,
+          time: incoming.time,
+          sentByMe: false,
+        };
+
+        setChats((previousChats) => {
+          const updatedChats = previousChats.map((chat) =>
+            incoming.chatId === chat.id
+              ? {
+                  ...chat,
+                  messages: [...chat.messages, receivedMessage],
+                  lastMessage: incoming.text,
+                  time: incoming.time,
+                  unread:
+                    activeChatIdRef.current === chat.id
+                      ? chat.unread
+                      : chat.unread + 1,
+                }
+              : chat,
+          );
+
+          const updatedChat = updatedChats.find(
+            (chat) => chat.id === incoming.chatId,
+          );
+
+          if (!updatedChat) return updatedChats;
+
+          return [
+            updatedChat,
+            ...updatedChats.filter((chat) => chat.id !== incoming.chatId),
+          ];
+        });
+      } catch (error) {
+        console.error("Could not process incoming message:", error);
+      }
+    };
+
+    socket.onclose = () => {
+      console.log("Disconnected from the Jotalk backend.");
+    };
+
+    socket.onerror = (error) => {
+      console.error("WebSocket connection error:", error);
+    };
+
+    return () => {
+      socket.close();
+      socketRef.current = null;
+    };
+  }, []);
+
+  const filteredChats = chats.filter((chat) =>
+    chat.name.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  useEffect(() => {
+    if (!contextMenu) return;
+
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        setContextMenu(null);
+      }
+    }
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [contextMenu]);
+
+  // Auto-scroll to the newest message
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [activeChatId, activeChat?.messages.length]);
+
+  // Auto-grow the textarea with its content
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft]);
+
+  function selectChat(chatId: number) {
+    setActiveChatId(chatId);
+    setMobileChatOpen(true);
+    // Clear unread badge when the chat is opened
+    setChats((previousChats) =>
+      previousChats.map((chat) =>
+        chat.id === chatId && chat.unread > 0 ? { ...chat, unread: 0 } : chat,
+      ),
+    );
+  }
+
+  function deleteMessage(chatId: number, messageId: string) {
+    setChats((previousChats) =>
+      previousChats.map((chat) => {
+        if (chat.id !== chatId) return chat;
+
+        const updatedMessages = chat.messages.filter(
+          (message) => message.id !== messageId,
+        );
+
+        const messageToDelete = chat.messages.find(
+          (message) => message.id === messageId,
+        );
+
+        if (!messageToDelete?.sentByMe) return chat;
+
+        const latestMessage = updatedMessages[updatedMessages.length - 1];
+
+        return {
+          ...chat,
+          messages: updatedMessages,
+          lastMessage: latestMessage?.text ?? "No messages yet.",
+          time: latestMessage?.time ?? "",
+        };
+      }),
+    );
+  }
+
+  function deleteChat(chatId: number) {
+    const chatToDelete = chats.find((chat) => chat.id === chatId);
+
+    if (!chatToDelete) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to delete your conversation with ${chatToDelete.name}?`,
+    );
+
+    if (!confirmed) return;
+
+    const remainingChats = chats.filter((chat) => chat.id !== chatId);
+
+    setChats(remainingChats);
+
+    if (activeChatId === chatId) {
+      setActiveChatId(remainingChats[0]?.id ?? null);
+      setMobileChatOpen(false);
+      setSearch("");
+    }
+  }
+
+  function sendMessage() {
+    const text = draft.trim();
+
+    if (!text || !activeChat) return;
+
+    const socket = socketRef.current;
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      alert("Not connected to the server. Please try again.");
+      return;
+    }
+
+    const time = formatTime(new Date());
+
+    const newMessage: Message = {
+      id: createId(),
+      text,
+      time,
+      sentByMe: true,
+    };
+
+    // Send the message to the backend
+    socket.send(
+      JSON.stringify({
+        type: "message",
+        chatId: activeChat.id,
+        id: newMessage.id,
+        text: newMessage.text,
+        time: newMessage.time,
+      }),
+    );
+
+    // Display the message in our own conversation
+    setChats((previousChats) => {
+      const updatedChats = previousChats.map((chat) =>
+        chat.id === activeChat.id
+          ? {
+              ...chat,
+              messages: [...chat.messages, newMessage],
+              lastMessage: text,
+              time,
+            }
+          : chat,
+      );
+
+      const updatedChat = updatedChats.find(
+        (chat) => chat.id === activeChat.id,
+      );
+
+      if (!updatedChat) return updatedChats;
+
+      return [
+        updatedChat,
+        ...updatedChats.filter((chat) => chat.id !== activeChat.id),
+      ];
+    });
+
+    setDraft("");
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    sendMessage();
+  }
+
+  // Enter sends; Shift+Enter and Alt+Enter insert a new line
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+      return;
+    }
+
+    // Modified Enter keys insert a newline
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+
+      const textarea = event.currentTarget;
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+
+      // Insert a newline at the cursor (or replace selected text)
+      textarea.setRangeText("\n", start, end, "end");
+
+      // Update React state to match the textarea
+      setDraft(textarea.value);
+      return;
+    }
+
+    // Only ordinary Enter sends the message
+    event.preventDefault();
+    sendMessage();
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <main className="flex h-dvh w-full items-center justify-center overflow-hidden bg-[#eef1f7] p-0 text-slate-800">
+      <div className="flex h-full w-full max-w-none overflow-hidden rounded-none border-0 bg-white shadow-none">
+        {/* Sidebar: full width on mobile (hidden while a chat is open), fixed width on md+ */}
+        <aside
+          className={`${
+            mobileChatOpen ? "hidden" : "flex"
+          } w-full flex-col border-r border-slate-200 bg-white md:flex md:max-w-sm`}
+        >
+          {/* Brand */}
+          <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-xl font-bold text-white">
+                J
+              </div>
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                  JoTalk
+                </h1>
+                <p className="text-xs text-slate-400">
+                  Your conversations. Your privacy.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700">
+              Prototype
+            </span>
+          </div>
+
+          {/* Search */}
+          <div className="px-5 py-5">
+            <div className="flex items-center gap-3 rounded-xl bg-slate-100 px-4 py-3">
+              <span aria-hidden="true" className="text-slate-400">
+                ⌕
+              </span>
+              <input
+                type="text"
+                aria-label="Search conversations"
+                placeholder="Search conversations..."
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
+              />
+            </div>
+          </div>
+
+          {/* Conversation list */}
+          <nav
+            aria-label="Conversations"
+            className="flex-1 overflow-y-auto px-3"
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            <p className="px-3 pb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Messages
+            </p>
+
+            {filteredChats.map((chat) => (
+              <div
+                key={chat.id}
+                className="group mb-1 flex items-center gap-1"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  setContextMenu({
+                    type: "chat",
+                    chatId: chat.id,
+                    x: Math.max(
+                      8,
+                      Math.min(event.clientX, window.innerWidth - 176),
+                    ),
+                    y: Math.max(
+                      8,
+                      Math.min(event.clientY, window.innerHeight - 60),
+                    ),
+                  });
+                }}
+              >
+                <button
+                  onClick={() => selectChat(chat.id)}
+                  aria-current={activeChatId === chat.id ? "true" : undefined}
+                  className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl p-3 text-left transition ${
+                    activeChatId === chat.id
+                      ? "bg-indigo-50"
+                      : "hover:bg-slate-50"
+                  }`}
+                >
+                  <div
+                    aria-hidden="true"
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${chat.color}`}
+                  >
+                    {chat.initials}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-semibold text-slate-800">
+                        {chat.name}
+                      </p>
+
+                      <span className="shrink-0 text-xs text-slate-400">
+                        {chat.time}
+                      </span>
+                    </div>
+
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <p className="truncate text-xs text-slate-500">
+                        {chat.lastMessage}
+                      </p>
+
+                      {chat.unread > 0 && (
+                        <span
+                          aria-label={`${chat.unread} unread messages`}
+                          className="flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1.5 text-xs font-medium text-white"
+                        >
+                          {chat.unread}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            ))}
+
+            {chats.length === 0 ? (
+              <p className="px-3 py-6 text-center text-sm text-slate-400">
+                No conversations yet.
+              </p>
+            ) : filteredChats.length === 0 ? (
+              <p className="px-3 py-6 text-center text-sm text-slate-400">
+                No conversations found.
+              </p>
+            ) : null}
+          </nav>
+
+          {/* Current user */}
+          <div className="border-t border-slate-100 p-4">
+            <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
+                A
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-800">
+                  Your Account
+                </p>
+                <p className="text-xs text-slate-400">@your_username</p>
+              </div>
+              <span
+                role="img"
+                aria-label="Online"
+                className="ml-auto h-2.5 w-2.5 rounded-full bg-green-500"
+              />
+            </div>
+          </div>
+        </aside>
+
+        {/* Chat area: hidden on mobile until a chat is opened */}
+        {activeChat ? (
+          <section
+            className={`${
+              mobileChatOpen ? "flex" : "hidden"
+            } min-w-0 flex-1 flex-col md:flex`}
           >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+            {/* Chat header */}
+            <header className="flex items-center gap-3 border-b border-slate-100 px-4 py-4 md:px-6">
+              <button
+                type="button"
+                onClick={() => setMobileChatOpen(false)}
+                aria-label="Back to conversations"
+                className="-ml-1 flex h-9 w-9 items-center justify-center rounded-full text-lg text-slate-500 transition hover:bg-slate-100 md:hidden"
+              >
+                ←
+              </button>
+
+              <div
+                aria-hidden="true"
+                className={`flex h-11 w-11 items-center justify-center rounded-full text-sm font-semibold ${activeChat.color}`}
+              >
+                {activeChat.initials}
+              </div>
+              <div>
+                <h2 className="font-semibold text-slate-900">
+                  {activeChat.name}
+                </h2>
+                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${
+                      activeChat.status === "Online"
+                        ? "bg-green-500"
+                        : "bg-slate-300"
+                    }`}
+                  />
+                  {activeChat.status}
+                </p>
+              </div>
+
+              <div className="ml-auto hidden text-xs font-medium text-slate-400 sm:block">
+                JoTalk Chat
+              </div>
+            </header>
+
+            {/* Messages */}
+            <div
+              role="log"
+              aria-live="polite"
+              aria-label={`Conversation with ${activeChat.name}`}
+              className="flex flex-1 flex-col gap-4 overflow-y-auto bg-[#f8f9fc] px-4 py-6 md:px-6"
+            >
+              {activeChat.messages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`group flex items-center gap-2 ${
+                    message.sentByMe ? "justify-end" : "justify-start"
+                  }`}
+                  onContextMenu={(event) => {
+                    if (!message.sentByMe) return;
+
+                    event.preventDefault();
+
+                    setContextMenu({
+                      type: "message",
+                      chatId: activeChat.id,
+                      messageId: message.id,
+                      x: Math.max(
+                        8,
+                        Math.min(event.clientX, window.innerWidth - 176),
+                      ),
+                      y: Math.max(
+                        8,
+                        Math.min(event.clientY, window.innerHeight - 60),
+                      ),
+                    });
+                  }}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-4 py-3 shadow-sm md:max-w-[75%] ${
+                      message.sentByMe
+                        ? "rounded-br-sm bg-indigo-600 text-white"
+                        : "rounded-bl-sm border border-slate-100 bg-white text-slate-700"
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                      {message.text}
+                    </p>
+
+                    <p
+                      className={`mt-1 text-right text-[10px] ${
+                        message.sentByMe ? "text-indigo-200" : "text-slate-400"
+                      }`}
+                    >
+                      {message.time}
+                    </p>
+                  </div>
+                </div>
+              ))}
+
+              {/* Scroll anchor */}
+              <div ref={bottomRef} />
+            </div>
+
+            {/* Message input */}
+            <form
+              onSubmit={handleSubmit}
+              className="border-t border-slate-100 bg-white p-4 md:p-5"
+            >
+              <div className="flex items-end gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 focus-within:border-indigo-400">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                  aria-label="Write a message"
+                  placeholder="Write a message..."
+                  className="max-h-32 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-slate-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!draft.trim()}
+                  className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Send
+                </button>
+              </div>
+              <p className="mt-3 text-center text-xs text-slate-400">
+                JoTalk frontend prototype · Enter to send, Shift+Enter for a new
+                line · Messages are not encrypted yet.
+              </p>
+            </form>
+          </section>
+        ) : (
+          <section className="hidden flex-1 items-center justify-center bg-[#f8f9fc] md:flex">
+            <p className="text-sm text-slate-400">
+              {chats.length === 0
+                ? "No conversations yet."
+                : "Select a conversation to start chatting."}
+            </p>
+          </section>
+        )}
+      </div>
+      {contextMenu && (
+        <>
+          {/* Transparent background to close the menu */}
+          <button
+            type="button"
+            aria-label="Close context menu"
+            className="fixed inset-0 z-[60] cursor-default bg-transparent"
+            onClick={() => setContextMenu(null)}
+          />
+
+          {/* Context menu */}
+          <div
+            role="menu"
+            onContextMenu={(event) => event.preventDefault()}
+            className="fixed z-[61] min-w-36 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
+            style={{
+              top: contextMenu.y,
+              left: contextMenu.x,
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (contextMenu.type === "message") {
+                  deleteMessage(contextMenu.chatId, contextMenu.messageId);
+                } else {
+                  deleteChat(contextMenu.chatId);
+                }
+
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center px-4 py-2.5 text-left text-sm text-red-600 transition hover:bg-red-50"
+            >
+              <span className="mr-2">🗑</span>
+              Delete
+            </button>
+          </div>
+        </>
+      )}
+    </main>
   );
 }
