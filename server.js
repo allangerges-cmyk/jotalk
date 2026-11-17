@@ -2,6 +2,9 @@ const { WebSocketServer, WebSocket } = require("ws");
 
 const PORT = process.env.PORT || 3001;
 
+// Store currently connected users
+const activeUsers = new Map();
+
 // Start the WebSocket server
 const wss = new WebSocketServer({
   host: "0.0.0.0",
@@ -17,7 +20,62 @@ wss.on("connection", (socket) => {
     try {
       const message = JSON.parse(data.toString());
 
-      // Only accept chat messages for now
+      // Register a new user
+      if (message.type === "register") {
+        // One username per connection
+        if (socket.username) {
+          socket.send(
+            JSON.stringify({
+              type: "register",
+              success: false,
+              error: "You are already registered.",
+            }),
+          );
+          return;
+        }
+
+        const username = message.username?.trim();
+        const usernameKey = username?.toLowerCase();
+
+        if (!username) {
+          socket.send(
+            JSON.stringify({
+              type: "register",
+              success: false,
+              error: "Username cannot be empty.",
+            }),
+          );
+          return;
+        }
+
+        if (activeUsers.has(usernameKey)) {
+          socket.send(
+            JSON.stringify({
+              type: "register",
+              success: false,
+              error: "Username is already taken.",
+            }),
+          );
+          return;
+        }
+
+        activeUsers.set(usernameKey, socket);
+        socket.username = usernameKey;
+
+        console.log(`${username} registered.`);
+
+        socket.send(
+          JSON.stringify({
+            type: "register",
+            success: true,
+            username,
+          }),
+        );
+
+        return;
+      }
+
+      // Handle chat messages
       if (
         message.type !== "message" ||
         typeof message.text !== "string" ||
@@ -28,7 +86,7 @@ wss.on("connection", (socket) => {
 
       console.log("Received:", message.text);
 
-      // Forward the message to every other connected device
+      // Broadcast to every other connected device
       wss.clients.forEach((client) => {
         if (client !== socket && client.readyState === WebSocket.OPEN) {
           client.send(JSON.stringify(message));
@@ -40,7 +98,10 @@ wss.on("connection", (socket) => {
   });
 
   socket.on("close", () => {
-    console.log("A device disconnected.");
+    if (socket.username && activeUsers.get(socket.username) === socket) {
+      activeUsers.delete(socket.username);
+      console.log(`${socket.username} disconnected.`);
+    }
   });
 
   socket.on("error", (error) => {

@@ -202,6 +202,10 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenu>(null);
+  const [usernameInput, setUsernameInput] = useState("");
+  const [currentUser, setCurrentUser] = useState("");
+  const [registrationError, setRegistrationError] = useState("");
+  const [registrationPending, setRegistrationPending] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -225,7 +229,21 @@ export default function Home() {
 
     socket.onmessage = (event) => {
       try {
-        const incoming = JSON.parse(event.data) as ServerMessage;
+        const incoming = JSON.parse(event.data);
+
+        // Handle registration responses
+        if (incoming.type === "register") {
+          setRegistrationPending(false);
+
+          if (incoming.success) {
+            setCurrentUser(incoming.username);
+            setRegistrationError("");
+          } else {
+            setRegistrationError(incoming.error);
+          }
+
+          return;
+        }
 
         if (
           incoming.type !== "message" ||
@@ -443,6 +461,34 @@ export default function Home() {
     setDraft("");
   }
 
+  function registerUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const username = usernameInput.trim();
+
+    if (!username) {
+      setRegistrationError("Please enter a username.");
+      return;
+    }
+
+    const socket = socketRef.current;
+
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      setRegistrationError("Not connected to the server. Please try again.");
+      return;
+    }
+
+    setRegistrationError("");
+    setRegistrationPending(true);
+
+    socket.send(
+      JSON.stringify({
+        type: "register",
+        username,
+      }),
+    );
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     sendMessage();
@@ -473,6 +519,64 @@ export default function Home() {
     // Only ordinary Enter sends the message
     event.preventDefault();
     sendMessage();
+  }
+
+  if (!currentUser) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-[#eef1f7] p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
+          <div className="mb-8 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-indigo-600 text-2xl font-bold text-white">
+              J
+            </div>
+
+            <h1 className="text-2xl font-bold text-slate-900">
+              Welcome to Jotalk
+            </h1>
+
+            <p className="mt-2 text-sm text-slate-500">
+              Choose a username to start chatting.
+            </p>
+          </div>
+
+          <form onSubmit={registerUser}>
+            <label
+              htmlFor="username"
+              className="mb-2 block text-sm font-medium text-slate-700"
+            >
+              Username
+            </label>
+
+            <input
+              id="username"
+              type="text"
+              value={usernameInput}
+              onChange={(event) => setUsernameInput(event.target.value)}
+              placeholder="Enter your username"
+              className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo-500"
+              autoComplete="off"
+              disabled={registrationPending}
+            />
+
+            {registrationError && (
+              <p className="mt-2 text-sm text-red-500">{registrationError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={registrationPending}
+              className="mt-5 w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {registrationPending ? "Registering..." : "Continue"}
+            </button>
+          </form>
+
+          <p className="mt-6 text-center text-xs text-slate-400">
+            Your conversations. Your privacy.
+          </p>
+        </div>
+      </main>
+    );
   }
 
   return (
@@ -612,13 +716,15 @@ export default function Home() {
           <div className="border-t border-slate-100 p-4">
             <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
-                A
+                B
               </div>
               <div>
                 <p className="text-sm font-semibold text-slate-800">
-                  Your Account
+                  {currentUser}
                 </p>
-                <p className="text-xs text-slate-400">@your_username</p>
+                <p className="text-xs text-slate-400">
+                  @{currentUser.toLowerCase()}
+                </p>
               </div>
               <span
                 role="img"
