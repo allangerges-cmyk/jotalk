@@ -75,6 +75,57 @@ wss.on("connection", (socket) => {
         return;
       }
 
+      // Search for registered users
+      if (message.type === "search") {
+        // Only registered users can search
+        if (!socket.username) {
+          socket.send(
+            JSON.stringify({
+              type: "search",
+              success: false,
+              error: "You must register first.",
+              users: [],
+            }),
+          );
+          return;
+        }
+
+        const query =
+          typeof message.query === "string"
+            ? message.query.trim().toLowerCase()
+            : "";
+
+        if (!query) {
+          socket.send(
+            JSON.stringify({
+              type: "search",
+              success: true,
+              users: [],
+            }),
+          );
+          return;
+        }
+
+        const users = [];
+
+        for (const username of activeUsers.keys()) {
+          // Don't include yourself in the results
+          if (username !== socket.username && username.includes(query)) {
+            users.push(username);
+          }
+        }
+
+        socket.send(
+          JSON.stringify({
+            type: "search",
+            success: true,
+            users: users.slice(0, 10),
+          }),
+        );
+
+        return;
+      }
+
       // Handle chat messages
       if (
         message.type !== "message" ||
