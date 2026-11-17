@@ -197,7 +197,8 @@ function formatTime(date: Date): string {
 
 export default function Home() {
   const [chats, setChats] = useState(initialChats);
-  const [activeChatId, setActiveChatId] = useState<number | null>(1);
+  const [showDemoChats, setShowDemoChats] = useState(false);
+  const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<string[]>([]);
@@ -249,12 +250,16 @@ export default function Home() {
 
         // Handle username search results
         if (incoming.type === "search") {
-          if (incoming.query === searchRef.current) {
-            setSearchResults(
-              incoming.success && Array.isArray(incoming.users)
-                ? incoming.users
-                : [],
-            );
+          console.log("Search response:", incoming);
+
+          if (
+            incoming.success &&
+            Array.isArray(incoming.users) &&
+            incoming.query === searchRef.current
+          ) {
+            setSearchResults(incoming.users);
+          } else if (!incoming.success) {
+            console.error("Search failed:", incoming.error);
           }
 
           return;
@@ -262,7 +267,7 @@ export default function Home() {
 
         if (
           incoming.type !== "message" ||
-          typeof incoming.chatId !== "number" ||
+          typeof incoming.from !== "string" ||
           typeof incoming.text !== "string" ||
           typeof incoming.id !== "string" ||
           typeof incoming.time !== "string"
@@ -277,31 +282,40 @@ export default function Home() {
           sentByMe: false,
         };
 
+        const sender = incoming.from as string;
+
         setChats((previousChats) => {
-          const updatedChats = previousChats.map((chat) =>
-            incoming.chatId === chat.id
-              ? {
-                  ...chat,
-                  messages: [...chat.messages, receivedMessage],
-                  lastMessage: incoming.text,
-                  time: incoming.time,
-                  unread:
-                    activeChatIdRef.current === chat.id
-                      ? chat.unread
-                      : chat.unread + 1,
-                }
-              : chat,
+          const existing = previousChats.find(
+            (chat) => chat.name.toLowerCase() === sender.toLowerCase(),
           );
 
-          const updatedChat = updatedChats.find(
-            (chat) => chat.id === incoming.chatId,
-          );
+          const isActive = existing
+            ? activeChatIdRef.current === existing.id
+            : false;
 
-          if (!updatedChat) return updatedChats;
+          const updatedChat: Chat = existing
+            ? {
+                ...existing,
+                messages: [...existing.messages, receivedMessage],
+                lastMessage: incoming.text,
+                time: incoming.time,
+                unread: isActive ? existing.unread : existing.unread + 1,
+              }
+            : {
+                id: Date.now(),
+                name: sender,
+                initials: sender.charAt(0).toUpperCase(),
+                color: "bg-indigo-100 text-indigo-700",
+                status: "Online",
+                lastMessage: incoming.text,
+                time: incoming.time,
+                unread: 1,
+                messages: [receivedMessage],
+              };
 
           return [
             updatedChat,
-            ...updatedChats.filter((chat) => chat.id !== incoming.chatId),
+            ...previousChats.filter((chat) => chat.id !== updatedChat.id),
           ];
         });
       } catch (error) {
@@ -323,9 +337,31 @@ export default function Home() {
     };
   }, []);
 
-  const filteredChats = chats.filter((chat) =>
-    chat.name.toLowerCase().includes(search.toLowerCase()),
-  );
+  const demoChatIds = [1, 2, 3, 4, 5];
+
+  const filteredChats = chats.filter((chat) => {
+    const isDemoChat = demoChatIds.includes(chat.id);
+
+    return (
+      (showDemoChats || !isDemoChat) &&
+      chat.name.toLowerCase().includes(search.toLowerCase())
+    );
+  });
+
+  useEffect(() => {
+    function handleDemoShortcut(event: globalThis.KeyboardEvent) {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        setShowDemoChats((previous) => !previous);
+      }
+    }
+
+    window.addEventListener("keydown", handleDemoShortcut);
+
+    return () => {
+      window.removeEventListener("keydown", handleDemoShortcut);
+    };
+  }, []);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -475,7 +511,7 @@ export default function Home() {
     socket.send(
       JSON.stringify({
         type: "message",
-        chatId: activeChat.id,
+        to: activeChat.name,
         id: newMessage.id,
         text: newMessage.text,
         time: newMessage.time,

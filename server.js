@@ -128,23 +128,47 @@ wss.on("connection", (socket) => {
         return;
       }
 
-      // Handle chat messages
-      if (
-        message.type !== "message" ||
-        typeof message.text !== "string" ||
-        !message.text.trim()
-      ) {
+      // Handle private messages
+      if (message.type === "message") {
+        if (!socket.username) return;
+
+        const recipient =
+          typeof message.to === "string" ? message.to.trim().toLowerCase() : "";
+
+        const recipientSocket = activeUsers.get(recipient);
+
+        if (!recipientSocket || recipientSocket.readyState !== WebSocket.OPEN) {
+          socket.send(
+            JSON.stringify({
+              type: "message_error",
+              error: "This user is no longer online.",
+            }),
+          );
+          return;
+        }
+
+        if (
+          typeof message.text !== "string" ||
+          !message.text.trim() ||
+          typeof message.id !== "string" ||
+          typeof message.time !== "string"
+        ) {
+          return;
+        }
+
+        recipientSocket.send(
+          JSON.stringify({
+            type: "message",
+            from: socket.username,
+            id: message.id,
+            text: message.text,
+            time: message.time,
+          }),
+        );
+
+        console.log(`${socket.username} sent a message to ${recipient}.`);
         return;
       }
-
-      console.log("Received:", message.text);
-
-      // Broadcast to every other connected device
-      wss.clients.forEach((client) => {
-        if (client !== socket && client.readyState === WebSocket.OPEN) {
-          client.send(JSON.stringify(message));
-        }
-      });
     } catch (error) {
       console.error("Invalid message received:", error);
     }
