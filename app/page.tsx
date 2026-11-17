@@ -211,6 +211,7 @@ export default function Home() {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const activeChatIdRef = useRef<number | null>(activeChatId);
   const searchRef = useRef("");
@@ -787,6 +788,32 @@ export default function Home() {
                     ),
                   });
                 }}
+                onTouchStart={(event) => {
+                  const touch = event.touches[0];
+                  const x = touch.clientX;
+                  const y = touch.clientY;
+
+                  longPressTimer.current = setTimeout(() => {
+                    setContextMenu({
+                      type: "chat",
+                      chatId: chat.id,
+                      x: Math.max(8, Math.min(x, window.innerWidth - 176)),
+                      y: Math.max(8, Math.min(y, window.innerHeight - 60)),
+                    });
+                  }, 600);
+                }}
+                onTouchEnd={() => {
+                  if (longPressTimer.current)
+                    clearTimeout(longPressTimer.current);
+                }}
+                onTouchMove={() => {
+                  if (longPressTimer.current)
+                    clearTimeout(longPressTimer.current);
+                }}
+                onTouchCancel={() => {
+                  if (longPressTimer.current)
+                    clearTimeout(longPressTimer.current);
+                }}
               >
                 <button
                   onClick={() => selectChat(chat.id)}
@@ -945,6 +972,35 @@ export default function Home() {
                         Math.min(event.clientY, window.innerHeight - 60),
                       ),
                     });
+                  }}
+                  onTouchStart={(event) => {
+                    if (!message.sentByMe) return;
+
+                    const touch = event.touches[0];
+                    const x = touch.clientX;
+                    const y = touch.clientY;
+
+                    longPressTimer.current = setTimeout(() => {
+                      setContextMenu({
+                        type: "message",
+                        chatId: activeChat.id,
+                        messageId: message.id,
+                        x: Math.max(8, Math.min(x, window.innerWidth - 176)),
+                        y: Math.max(8, Math.min(y, window.innerHeight - 60)),
+                      });
+                    }, 600);
+                  }}
+                  onTouchEnd={() => {
+                    if (longPressTimer.current)
+                      clearTimeout(longPressTimer.current);
+                  }}
+                  onTouchMove={() => {
+                    if (longPressTimer.current)
+                      clearTimeout(longPressTimer.current);
+                  }}
+                  onTouchCancel={() => {
+                    if (longPressTimer.current)
+                      clearTimeout(longPressTimer.current);
                   }}
                 >
                   <div
