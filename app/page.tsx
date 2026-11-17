@@ -200,6 +200,7 @@ export default function Home() {
   const [activeChatId, setActiveChatId] = useState<number | null>(1);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [searchResults, setSearchResults] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenu>(null);
   const [usernameInput, setUsernameInput] = useState("");
@@ -211,6 +212,7 @@ export default function Home() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const activeChatIdRef = useRef<number | null>(activeChatId);
+  const searchRef = useRef("");
 
   const activeChat = chats.find((chat) => chat.id === activeChatId);
   activeChatIdRef.current = activeChatId;
@@ -240,6 +242,19 @@ export default function Home() {
             setRegistrationError("");
           } else {
             setRegistrationError(incoming.error);
+          }
+
+          return;
+        }
+
+        // Handle username search results
+        if (incoming.type === "search") {
+          if (incoming.query === searchRef.current) {
+            setSearchResults(
+              incoming.success && Array.isArray(incoming.users)
+                ? incoming.users
+                : [],
+            );
           }
 
           return;
@@ -340,6 +355,40 @@ export default function Home() {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [draft]);
+
+  function startConversation(username: string) {
+    // Check whether a conversation with this person already exists
+    const existingChat = chats.find(
+      (chat) => chat.name.toLowerCase() === username.toLowerCase(),
+    );
+
+    // Clear the search field and its results
+    setSearch("");
+    searchRef.current = "";
+    setSearchResults([]);
+
+    if (existingChat) {
+      selectChat(existingChat.id);
+      return;
+    }
+
+    // Create a new conversation
+    const newChat: Chat = {
+      id: Date.now(),
+      name: username,
+      initials: username.charAt(0).toUpperCase(),
+      color: "bg-indigo-100 text-indigo-700",
+      status: "Online",
+      lastMessage: "No messages yet.",
+      time: "",
+      unread: 0,
+      messages: [],
+    };
+
+    setChats((previousChats) => [newChat, ...previousChats]);
+    setActiveChatId(newChat.id);
+    setMobileChatOpen(true);
+  }
 
   function selectChat(chatId: number) {
     setActiveChatId(chatId);
@@ -619,7 +668,27 @@ export default function Home() {
                 aria-label="Search conversations"
                 placeholder="Search conversations..."
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  const query = event.target.value;
+                  setSearch(query);
+                  searchRef.current = query.trim().toLowerCase();
+
+                  if (!query.trim()) {
+                    setSearchResults([]);
+                    return;
+                  }
+
+                  const socket = socketRef.current;
+
+                  if (socket?.readyState === WebSocket.OPEN) {
+                    socket.send(
+                      JSON.stringify({
+                        type: "search",
+                        query: query.trim().toLowerCase(),
+                      }),
+                    );
+                  }
+                }}
                 className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
               />
             </div>
@@ -633,6 +702,34 @@ export default function Home() {
             <p className="px-3 pb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
               Messages
             </p>
+
+            {searchResults.length > 0 && (
+              <div className="mb-4">
+                <p className="px-3 pb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  People
+                </p>
+
+                {searchResults.map((username) => (
+                  <button
+                    key={username}
+                    type="button"
+                    onClick={() => startConversation(username)}
+                    className="mb-1 flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-50"
+                  >
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700">
+                      {username.charAt(0).toUpperCase()}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-800">
+                        {username}
+                      </p>
+                      <p className="text-xs text-green-600">Online</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {filteredChats.map((chat) => (
               <div

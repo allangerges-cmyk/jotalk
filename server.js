@@ -100,6 +100,7 @@ wss.on("connection", (socket) => {
             JSON.stringify({
               type: "search",
               success: true,
+              query,
               users: [],
             }),
           );
@@ -119,6 +120,7 @@ wss.on("connection", (socket) => {
           JSON.stringify({
             type: "search",
             success: true,
+            query,
             users: users.slice(0, 10),
           }),
         );
