@@ -716,7 +716,7 @@ export default function Home() {
           <div className="border-t border-slate-100 p-4">
             <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
-                B
+                {currentUser.charAt(0).toUpperCase()}
               </div>
               <div>
                 <p className="text-sm font-semibold text-slate-800">
