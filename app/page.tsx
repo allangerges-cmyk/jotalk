@@ -353,7 +353,20 @@ export default function Home() {
     function handleDemoShortcut(event: globalThis.KeyboardEvent) {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
         event.preventDefault();
-        setShowDemoChats((previous) => !previous);
+
+        setShowDemoChats((previous) => {
+          const next = !previous;
+
+          // If hiding demo chats, close the active demo conversation
+          if (!next && activeChatIdRef.current !== null) {
+            if ([1, 2, 3, 4, 5].includes(activeChatIdRef.current)) {
+              setActiveChatId(null);
+              setMobileChatOpen(false);
+            }
+          }
+
+          return next;
+        });
       }
     }
 
