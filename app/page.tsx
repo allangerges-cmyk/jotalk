@@ -195,6 +195,56 @@ function formatTime(date: Date): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+const SECRET_KEY = "JotalkTemporaryKey12345678901234";
+
+async function encryptMessage(text: string) {
+  const encoder = new TextEncoder();
+
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(SECRET_KEY),
+    "AES-GCM",
+    false,
+    ["encrypt"],
+  );
+
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    keyMaterial,
+    encoder.encode(text),
+  );
+
+  return {
+    encryptedText: btoa(String.fromCharCode(...new Uint8Array(encrypted))),
+    iv: btoa(String.fromCharCode(...iv)),
+  };
+}
+
+async function decryptMessage(encryptedText: string, iv: string) {
+  const encoder = new TextEncoder();
+
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(SECRET_KEY),
+    "AES-GCM",
+    false,
+    ["decrypt"],
+  );
+
+  const decrypted = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: Uint8Array.from(atob(iv), (c) => c.charCodeAt(0)),
+    },
+    keyMaterial,
+    Uint8Array.from(atob(encryptedText), (c) => c.charCodeAt(0)),
+  );
+
+  return new TextDecoder().decode(decrypted);
+}
+
 export default function Home() {
   const [chats, setChats] = useState(initialChats);
   const [showDemoChats, setShowDemoChats] = useState(false);
@@ -231,7 +281,7 @@ export default function Home() {
       console.log("Connected to the Jotalk backend!");
     };
 
-    socket.onmessage = (event) => {
+    socket.onmessage = async (event) => {
       try {
         const incoming = JSON.parse(event.data);
 
@@ -270,15 +320,18 @@ export default function Home() {
           incoming.type !== "message" ||
           typeof incoming.from !== "string" ||
           typeof incoming.text !== "string" ||
+          typeof incoming.iv !== "string" ||
           typeof incoming.id !== "string" ||
           typeof incoming.time !== "string"
         ) {
           return;
         }
 
+        const decryptedText = await decryptMessage(incoming.text, incoming.iv);
+
         const receivedMessage: Message = {
           id: incoming.id,
-          text: incoming.text,
+          text: decryptedText,
           time: incoming.time,
           sentByMe: false,
         };
@@ -298,7 +351,7 @@ export default function Home() {
             ? {
                 ...existing,
                 messages: [...existing.messages, receivedMessage],
-                lastMessage: incoming.text,
+                lastMessage: decryptedText,
                 time: incoming.time,
                 unread: isActive ? existing.unread : existing.unread + 1,
               }
@@ -308,7 +361,7 @@ export default function Home() {
                 initials: sender.charAt(0).toUpperCase(),
                 color: "bg-indigo-100 text-indigo-700",
                 status: "Online",
-                lastMessage: incoming.text,
+                lastMessage: decryptedText,
                 time: incoming.time,
                 unread: 1,
                 messages: [receivedMessage],
@@ -500,7 +553,7 @@ export default function Home() {
     }
   }
 
-  function sendMessage() {
+  async function sendMessage() {
     const text = draft.trim();
 
     if (!text || !activeChat) return;
@@ -512,52 +565,61 @@ export default function Home() {
       return;
     }
 
-    const time = formatTime(new Date());
+    try {
+      const time = formatTime(new Date());
 
-    const newMessage: Message = {
-      id: createId(),
-      text,
-      time,
-      sentByMe: true,
-    };
+      // Encrypt the message before sending it
+      const { encryptedText, iv } = await encryptMessage(text);
 
-    // Send the message to the backend
-    socket.send(
-      JSON.stringify({
-        type: "message",
-        to: activeChat.name,
-        id: newMessage.id,
-        text: newMessage.text,
-        time: newMessage.time,
-      }),
-    );
+      const newMessage: Message = {
+        id: createId(),
+        text,
+        time,
+        sentByMe: true,
+      };
 
-    // Display the message in our own conversation
-    setChats((previousChats) => {
-      const updatedChats = previousChats.map((chat) =>
-        chat.id === activeChat.id
-          ? {
-              ...chat,
-              messages: [...chat.messages, newMessage],
-              lastMessage: text,
-              time,
-            }
-          : chat,
+      // Send the encrypted message to the backend
+      socket.send(
+        JSON.stringify({
+          type: "message",
+          to: activeChat.name,
+          id: newMessage.id,
+          text: encryptedText,
+          iv,
+          time: newMessage.time,
+        }),
       );
 
-      const updatedChat = updatedChats.find(
-        (chat) => chat.id === activeChat.id,
-      );
+      // Display the original message on our own device
+      setChats((previousChats) => {
+        const updatedChats = previousChats.map((chat) =>
+          chat.id === activeChat.id
+            ? {
+                ...chat,
+                messages: [...chat.messages, newMessage],
+                lastMessage: text,
+                time,
+              }
+            : chat,
+        );
 
-      if (!updatedChat) return updatedChats;
+        const updatedChat = updatedChats.find(
+          (chat) => chat.id === activeChat.id,
+        );
 
-      return [
-        updatedChat,
-        ...updatedChats.filter((chat) => chat.id !== activeChat.id),
-      ];
-    });
+        if (!updatedChat) return updatedChats;
 
-    setDraft("");
+        return [
+          updatedChat,
+          ...updatedChats.filter((chat) => chat.id !== activeChat.id),
+        ];
+      });
+
+      setDraft("");
+    } catch (error) {
+      console.error("Message encryption failed:", error);
+      alert("Could not encrypt the message.");
+    }
   }
 
   function registerUser(event: FormEvent<HTMLFormElement>) {

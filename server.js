@@ -150,6 +150,8 @@ wss.on("connection", (socket) => {
         if (
           typeof message.text !== "string" ||
           !message.text.trim() ||
+          typeof message.iv !== "string" ||
+          !message.iv.trim() ||
           typeof message.id !== "string" ||
           typeof message.time !== "string"
         ) {
@@ -162,6 +164,7 @@ wss.on("connection", (socket) => {
             from: socket.username,
             id: message.id,
             text: message.text,
+            iv: message.iv,
             time: message.time,
           }),
         );
