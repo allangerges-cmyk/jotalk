@@ -1,3 +1,4 @@
+require("dotenv").config();
 const { WebSocketServer, WebSocket } = require("ws");
 
 const PORT = process.env.PORT || 3001;
@@ -136,6 +137,11 @@ wss.on("connection", (socket) => {
           typeof message.to === "string" ? message.to.trim().toLowerCase() : "";
 
         const recipientSocket = activeUsers.get(recipient);
+
+        console.log("SERVER RECEIVED:", {
+          text: message.text,
+          iv: message.iv,
+        });
 
         if (!recipientSocket || recipientSocket.readyState !== WebSocket.OPEN) {
           socket.send(
