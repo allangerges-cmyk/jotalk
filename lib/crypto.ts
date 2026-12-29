@@ -14,7 +14,7 @@ export async function diffieHellman(
   return sharedSecret;
 }
 
-export async function generateIdentityKeyPair() {
+export async function generateIdentityKeyPair(): Promise<CryptoKeyPair> {
   const keyPair = await window.crypto.subtle.generateKey(
     {
       name: "X25519",
@@ -23,7 +23,7 @@ export async function generateIdentityKeyPair() {
     ["deriveBits"],
   );
 
-  return keyPair;
+  return keyPair as CryptoKeyPair;
 }
 
 function openKeyDatabase(): Promise<IDBDatabase> {
