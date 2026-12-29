@@ -263,6 +263,7 @@ export default function Home() {
   const [email, setEmail] = useState("");
   const [usernameInput, setUsernameInput] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authError, setAuthError] = useState("");
@@ -954,19 +955,29 @@ export default function Home() {
                 <label className="mb-2 block text-sm font-medium text-gray-700">
                   Password
                 </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  autoComplete={
-                    authMode === "login" ? "current-password" : "new-password"
-                  }
-                  className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500"
-                  placeholder="Enter your password"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete={
+                      authMode === "login" ? "current-password" : "new-password"
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-4 py-3 pr-20 outline-none focus:border-indigo-500"
+                    placeholder="Enter your password"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((previous) => !previous)}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-medium text-indigo-600 hover:text-indigo-700"
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </div>
 
               {authError && <p className="text-sm text-red-600">{authError}</p>}
