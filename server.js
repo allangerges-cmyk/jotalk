@@ -53,13 +53,7 @@ const allowedOrigins = ["http://localhost:3000", "https://jotalk.onrender.com"];
 
 app.use(
   cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error("Not allowed by CORS"));
-      }
-    },
+    origin: ["http://localhost:3000", "https://jotalk.onrender.com"],
     credentials: true,
   }),
 );
@@ -391,8 +385,8 @@ app.post("/api/login", async (req, res) => {
     // Send session token as an HTTP-only cookie
     res.cookie("jotalk_session", sessionToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      secure: true,
+      sameSite: "none",
       maxAge: 7 * 24 * 60 * 60 * 1000,
       path: "/",
     });
