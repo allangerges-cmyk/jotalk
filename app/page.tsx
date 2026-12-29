@@ -1,5 +1,7 @@
 "use client";
 
+import { initialiseX3DH } from "@/lib/x3dh";
+
 import {
   useEffect,
   useRef,
@@ -50,6 +52,8 @@ type ContextMenu =
       y: number;
     }
   | null;
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
 const initialChats: Chat[] = [
   {
@@ -254,10 +258,20 @@ export default function Home() {
   const [searchResults, setSearchResults] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenu>(null);
-  const [usernameInput, setUsernameInput] = useState("");
   const [currentUser, setCurrentUser] = useState("");
-  const [registrationError, setRegistrationError] = useState("");
-  const [registrationPending, setRegistrationPending] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [email, setEmail] = useState("");
+  const [usernameInput, setUsernameInput] = useState("");
+  const [password, setPassword] = useState("");
+
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authError, setAuthError] = useState("");
+  const [authPending, setAuthPending] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authSuccess, setAuthSuccess] = useState("");
+
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [verificationCode, setVerificationCode] = useState("");
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -270,6 +284,52 @@ export default function Home() {
   activeChatIdRef.current = activeChatId;
 
   useEffect(() => {
+    let cancelled = false;
+
+    async function checkSession() {
+      try {
+        const response = await fetch(`${API_URL}/api/me`, {
+          credentials: "include",
+        });
+
+        if (!response.ok) return;
+
+        const data = await response.json();
+
+        if (!data.success || !data.user?.id || !data.user?.username) {
+          return;
+        }
+
+        try {
+          await initialiseX3DH(data.user.id);
+          console.log("X3DH keys initialized successfully.");
+        } catch (error) {
+          console.error("X3DH initialization failed:", error);
+        }
+
+        if (cancelled) return;
+
+        setCurrentUser(data.user.username);
+        setCurrentUserId(data.user.id);
+      } catch (error) {
+        console.error("Could not check login session:", error);
+      } finally {
+        if (!cancelled) {
+          setAuthChecked(true);
+        }
+      }
+    }
+
+    checkSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
     const socketUrl =
       process.env.NEXT_PUBLIC_WS_URL || `ws://${window.location.hostname}:3001`;
 
@@ -284,20 +344,6 @@ export default function Home() {
     socket.onmessage = async (event) => {
       try {
         const incoming = JSON.parse(event.data);
-
-        // Handle registration responses
-        if (incoming.type === "register") {
-          setRegistrationPending(false);
-
-          if (incoming.success) {
-            setCurrentUser(incoming.username);
-            setRegistrationError("");
-          } else {
-            setRegistrationError(incoming.error);
-          }
-
-          return;
-        }
 
         // Handle username search results
         if (incoming.type === "search") {
@@ -389,7 +435,7 @@ export default function Home() {
       socket.close();
       socketRef.current = null;
     };
-  }, []);
+  }, [currentUser]);
 
   const demoChatIds = [1, 2, 3, 4, 5];
 
@@ -622,32 +668,137 @@ export default function Home() {
     }
   }
 
-  function registerUser(event: FormEvent<HTMLFormElement>) {
+  async function authenticateUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const username = usernameInput.trim();
+    setAuthError("");
+    setAuthSuccess("");
+    setAuthPending(true);
 
-    if (!username) {
-      setRegistrationError("Please enter a username.");
-      return;
+    try {
+      const endpoint = authMode === "login" ? "/api/login" : "/api/register";
+
+      const body =
+        authMode === "login"
+          ? { email, password }
+          : { username: usernameInput, email, password };
+
+      const response = await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify(body),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        setAuthError(data.error || "Something went wrong. Please try again.");
+        return;
+      }
+
+      if (authMode === "login") {
+        const meResponse = await fetch(`${API_URL}/api/me`, {
+          credentials: "include",
+        });
+
+        const meData = await meResponse.json();
+
+        if (!meResponse.ok || !meData.success || !meData.user?.id) {
+          throw new Error("Could not retrieve your account information.");
+        }
+
+        try {
+          await initialiseX3DH(meData.user.id);
+          console.log("X3DH keys initialized successfully.");
+        } catch (error) {
+          console.error("X3DH initialization failed:", error);
+        }
+
+        setCurrentUser(meData.user.username);
+        setCurrentUserId(meData.user.id);
+        setPassword("");
+      } else {
+        setVerificationRequired(true);
+        setPassword("");
+        setVerificationCode("");
+        setAuthSuccess("A verification code has been sent to your email.");
+      }
+    } catch (error) {
+      console.error("Authentication error:", error);
+      setAuthError("Could not connect to the server. Please try again.");
+    } finally {
+      setAuthPending(false);
     }
+  }
 
-    const socket = socketRef.current;
+  async function verifyEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
 
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      setRegistrationError("Not connected to the server. Please try again.");
-      return;
+    setAuthError("");
+    setAuthSuccess("");
+    setAuthPending(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/verify-email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          email,
+          code: verificationCode,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        setAuthError(data.error || "Verification failed. Please try again.");
+        return;
+      }
+
+      setVerificationRequired(false);
+      setVerificationCode("");
+      setUsernameInput("");
+      setPassword("");
+      setAuthMode("login");
+      setAuthSuccess(
+        "Email verified! Your account has been created. Please log in.",
+      );
+    } catch (error) {
+      console.error("Email verification error:", error);
+      setAuthError("Could not connect to the server. Please try again.");
+    } finally {
+      setAuthPending(false);
     }
+  }
 
-    setRegistrationError("");
-    setRegistrationPending(true);
+  async function logoutUser() {
+    try {
+      const response = await fetch(`${API_URL}/api/logout`, {
+        method: "POST",
+        credentials: "include",
+      });
 
-    socket.send(
-      JSON.stringify({
-        type: "register",
-        username,
-      }),
-    );
+      if (!response.ok) {
+        throw new Error("Logout failed.");
+      }
+
+      setCurrentUser("");
+      setCurrentUserId("");
+      setActiveChatId(null);
+      setMobileChatOpen(false);
+      setSearch("");
+      setSearchResults([]);
+      setPassword("");
+    } catch (error) {
+      console.error("Logout error:", error);
+      alert("Could not log out. Please try again.");
+    }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -682,61 +833,182 @@ export default function Home() {
     sendMessage();
   }
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <p className="text-gray-500">Loading Jotalk...</p>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-[#eef1f7] p-4">
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
           <div className="mb-8 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-indigo-600 text-2xl font-bold text-white">
-              J
-            </div>
-
-            <h1 className="text-2xl font-bold text-slate-900">
+            <h1 className="text-3xl font-bold text-gray-900">
               Welcome to Jotalk
             </h1>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Choose a username to start chatting.
+            <p className="mt-2 text-gray-500">
+              Your conversations. Your privacy.
             </p>
           </div>
 
-          <form onSubmit={registerUser}>
-            <label
-              htmlFor="username"
-              className="mb-2 block text-sm font-medium text-slate-700"
-            >
-              Username
-            </label>
+          {verificationRequired ? (
+            <form onSubmit={verifyEmail} className="space-y-5">
+              <div className="text-center">
+                <div className="mb-4 text-4xl">✉️</div>
+                <h2 className="text-xl font-semibold text-gray-900">
+                  Verify your email
+                </h2>
+                <p className="mt-2 text-sm text-gray-500">
+                  We sent a six-digit verification code to
+                </p>
+                <p className="mt-1 font-medium text-gray-800">{email}</p>
+              </div>
 
-            <input
-              id="username"
-              type="text"
-              value={usernameInput}
-              onChange={(event) => setUsernameInput(event.target.value)}
-              placeholder="Enter your username"
-              className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo-500"
-              autoComplete="off"
-              disabled={registrationPending}
-            />
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Verification code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={verificationCode}
+                  onChange={(e) =>
+                    setVerificationCode(
+                      e.target.value.replace(/\D/g, "").slice(0, 6),
+                    )
+                  }
+                  required
+                  minLength={6}
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 text-center text-2xl tracking-[0.5em] outline-none focus:border-indigo-500"
+                  placeholder="000000"
+                />
+              </div>
 
-            {registrationError && (
-              <p className="mt-2 text-sm text-red-500">{registrationError}</p>
-            )}
+              {authError && <p className="text-sm text-red-600">{authError}</p>}
 
-            <button
-              type="submit"
-              disabled={registrationPending}
-              className="mt-5 w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {registrationPending ? "Registering..." : "Continue"}
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={authPending || verificationCode.length !== 6}
+                className="w-full rounded-lg bg-indigo-600 px-4 py-3 font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {authPending ? "Verifying..." : "Verify email"}
+              </button>
 
-          <p className="mt-6 text-center text-xs text-slate-400">
-            Your conversations. Your privacy.
-          </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerificationRequired(false);
+                  setVerificationCode("");
+                  setAuthError("");
+                  setAuthSuccess("");
+                  setAuthMode("register");
+                }}
+                className="w-full text-sm font-medium text-indigo-600 hover:text-indigo-700"
+              >
+                Back to registration
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={authenticateUser} className="space-y-5">
+              {authMode === "register" && (
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    value={usernameInput}
+                    onChange={(e) => setUsernameInput(e.target.value)}
+                    required
+                    minLength={3}
+                    maxLength={30}
+                    autoComplete="username"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500"
+                    placeholder="Choose a username"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  autoComplete="email"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500"
+                  placeholder="you@example.com"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete={
+                    authMode === "login" ? "current-password" : "new-password"
+                  }
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-indigo-500"
+                  placeholder="Enter your password"
+                />
+              </div>
+
+              {authError && <p className="text-sm text-red-600">{authError}</p>}
+
+              {authSuccess && (
+                <p className="text-sm text-green-600">{authSuccess}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={authPending}
+                className="w-full rounded-lg bg-indigo-600 px-4 py-3 font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {authPending
+                  ? "Please wait..."
+                  : authMode === "login"
+                    ? "Login"
+                    : "Create account"}
+              </button>
+            </form>
+          )}
+
+          {!verificationRequired && (
+            <p className="mt-6 text-center text-sm text-gray-600">
+              {authMode === "login"
+                ? "Don't have an account?"
+                : "Already have an account?"}{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === "login" ? "register" : "login");
+                  setAuthError("");
+                  setAuthSuccess("");
+                }}
+                className="font-semibold text-indigo-600 hover:text-indigo-700"
+              >
+                {authMode === "login" ? "Register" : "Login"}
+              </button>
+            </p>
+          )}
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -950,22 +1222,42 @@ export default function Home() {
           {/* Current user */}
           <div className="border-t border-slate-100 p-4">
             <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
                 {currentUser.charAt(0).toUpperCase()}
               </div>
-              <div>
-                <p className="text-sm font-semibold text-slate-800">
+
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-slate-800">
                   {currentUser}
                 </p>
-                <p className="text-xs text-slate-400">
+                <p className="truncate text-xs text-slate-400">
                   @{currentUser.toLowerCase()}
                 </p>
               </div>
-              <span
-                role="img"
-                aria-label="Online"
-                className="ml-auto h-2.5 w-2.5 rounded-full bg-green-500"
-              />
+
+              <button
+                type="button"
+                onClick={logoutUser}
+                title="Log out"
+                aria-label="Log out"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="19"
+                  height="19"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+              </button>
             </div>
           </div>
         </aside>
